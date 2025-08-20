@@ -10,7 +10,8 @@ import {
   FaUnlockAlt,
   FaRocket,
   FaMoon,
-  FaSun
+  FaSun,
+  FaShieldAlt
 } from 'react-icons/fa';
 import confetti from 'canvas-confetti';
 import axios from '../api/axiosConfig.jsx';
@@ -146,6 +147,12 @@ const Register = ({ onAuthSuccess }) => {
   const [loginAttempts, setLoginAttempts] = useState(0);
   const [cooldownUntil, setCooldownUntil] = useState(null);
   const [cooldownLeft, setCooldownLeft] = useState(0);
+  
+  // NEW STATES FOR 2FA
+  const [show2FA, setShow2FA] = useState(false);
+  const [twoFACode, setTwoFACode] = useState('');
+  const [twoFAError, setTwoFAError] = useState('');
+
   const logoUrl = "./logo.jfif";
   useEffect(() => {
     const bootstrapLink = document.createElement('link');
@@ -274,18 +281,32 @@ const Register = ({ onAuthSuccess }) => {
       setLoginAttempts(0);
       localStorage.removeItem('loginAttempts');
       localStorage.removeItem('loginCooldownUntil');
+
+      // NEW 2FA LOGIC
       if (isLogin) {
-        if (onAuthSuccess) {
-          onAuthSuccess(data);
+        // Check if 2FA is required by the server
+        if (data.requires2FA) {
+          setShow2FA(true);
+          setForm({ ...form, username: form.username, password: '' }); // Clear password for security
+          setSuccess('A 2FA code has been sent to your registered email or phone.');
+          setSuccessMorph(true);
+          setTimeout(() => setSuccessMorph(false), 1000);
+        } else {
+          // Regular login success flow
+          if (onAuthSuccess) {
+            onAuthSuccess(data);
+          }
+          setSuccess('Login successful!');
+          setShowToast(true);
+          setTimeout(() => setShowToast(false), 1800);
+          setShowWelcome(true);
+          setShowRocket(true);
+          confettiPop();
+          setTimeout(() => setShowWelcome(false), 1700);
+          setTimeout(() => setShowRocket(false), 1200);
+          setSuccessMorph(true);
+          setTimeout(() => setSuccessMorph(false), 1000);
         }
-        setSuccess('Login successful!');
-        setShowToast(true);
-        setTimeout(() => setShowToast(false), 1800);
-        setShowWelcome(true);
-        setShowRocket(true);
-        confettiPop();
-        setTimeout(() => setShowWelcome(false), 1700);
-        setTimeout(() => setShowRocket(false), 1200);
       } else {
         setSuccess('Account created successfully! Please log in.');
         setShowToast(true);
@@ -298,8 +319,6 @@ const Register = ({ onAuthSuccess }) => {
           setSuccessMorph(false);
         }, 2000);
       }
-      setSuccessMorph(true);
-      setTimeout(() => setSuccessMorph(false), 1000);
     } catch (err) {
       console.error("Submission error:", err);
       const errorMessage = err.response?.data?.message || err.message || 'An unexpected error occurred. Please check your network connection.';
@@ -321,6 +340,62 @@ const Register = ({ onAuthSuccess }) => {
     }
     setIsLoading(false);
   };
+  
+  // NEW HANDLER FOR 2FA SUBMISSION
+  const handle2FASubmit = async (e) => {
+    e.preventDefault();
+    setTwoFAError('');
+    setIsLoading(true);
+
+    try {
+      const response = await axios.post('/users/verify-2fa', {
+        username: form.username, // Use the username from the main form state
+        code: twoFACode,
+      });
+
+      if (response.data.success) {
+        setSuccess('2FA verification successful!');
+        setShowToast(true);
+        setTimeout(() => setShowToast(false), 1800);
+        
+        // Final success logic
+        if (onAuthSuccess) {
+          onAuthSuccess(response.data);
+        }
+        setShow2FA(false);
+        setShowWelcome(true);
+        setShowRocket(true);
+        confettiPop();
+        setTimeout(() => setShowWelcome(false), 1700);
+        setTimeout(() => setShowRocket(false), 1200);
+        setSuccessMorph(true);
+        setTimeout(() => setSuccessMorph(false), 1000);
+      } else {
+        setTwoFAError('Invalid 2FA code. Please try again.');
+        setSuccessMorph(false);
+      }
+    } catch (err) {
+      console.error("2FA verification error:", err);
+      setTwoFAError(err.response?.data?.message || 'Failed to verify 2FA code. Please try again.');
+      setSuccessMorph(false);
+    }
+    setIsLoading(false);
+  };
+
+  const handleResend2FA = async () => {
+    setTwoFAError('');
+    setSuccess('');
+    setIsLoading(true);
+    try {
+        await axios.post('/users/resend-2fa', { username: form.username });
+        setSuccess('A new 2FA code has been sent.');
+    } catch (err) {
+        setTwoFAError(err.response?.data?.message || 'Failed to resend code.');
+    } finally {
+        setIsLoading(false);
+    }
+  };
+
   const handleForgotPassword = async (e) => {
     e.preventDefault();
     setResetMsg('');
@@ -502,96 +577,33 @@ const Register = ({ onAuthSuccess }) => {
               {typedWelcome}
             </p>
           </div>
-          {isLogin && cooldownUntil && cooldownUntil > Date.now() && (
-            <div className="mb-3 text-danger fw-bold text-center">
-              Too many failed attempts. Please wait {cooldownLeft} seconds before trying again.
-            </div>
-          )}
-          {!showReset ? (
-            <form onSubmit={handleSubmit} autoComplete="off">
+          {/* NEW CONDITIONAL RENDERING FOR 2FA */}
+          {show2FA ? (
+            <form onSubmit={handle2FASubmit} autoComplete="off">
+              <div className="text-center mb-4">
+                <FaShieldAlt style={{ fontSize: 48, color: '#43e97b' }} />
+                <h3 className="mt-2 text-white">Two-Factor Authentication</h3>
+                <p className="text-muted">Enter the 6-digit code sent to your email.</p>
+              </div>
               {floatingLabel(
-                "Username",
-                <FaUser />,
-                {
-                  type: "text",
-                  name: "username",
-                  value: form.username,
-                  onChange: handleChange,
-                  autoComplete: "username",
-                  placeholder: "",
-                  disabled: isLoading || (isLogin && cooldownUntil && cooldownUntil > Date.now()),
-                  onFocus: () => setFocusedField("Username"),
-                  onBlur: () => setFocusedField(null)
-                },
-                focusedField === "Username",
-                form.username,
-                null,
-                inputValid.username
-              )}
-              {floatingLabel(
-                "Password",
+                "2FA Code",
                 <FaLock />,
                 {
-                  type: showPassword ? "text" : "password",
-                  name: "password",
-                  value: form.password,
-                  onChange: handleChange,
-                  autoComplete: isLogin ? "current-password" : "new-password",
-                  placeholder: "",
-                  disabled: isLoading || (isLogin && cooldownUntil && cooldownUntil > Date.now()),
-                  onFocus: () => { setShowPasswordReq(true); setFocusedField("Password"); },
+                  type: "text",
+                  value: twoFACode,
+                  onChange: e => setTwoFACode(e.target.value),
+                  placeholder: "Enter 6-digit code",
+                  autoComplete: "one-time-code",
+                  disabled: isLoading,
+                  onFocus: () => setFocusedField("2FACode"),
                   onBlur: () => setFocusedField(null)
                 },
-                focusedField === "Password",
-                form.password,
-                <button
-                  type="button"
-                  className="btn btn-outline-secondary"
-                  tabIndex={-1}
-                  style={{ fontSize: 18, padding: 2 }}
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label="Toggle password visibility"
-                >
-                  {showPassword ? <FaEyeSlash /> : <FaEye />}
-                </button>,
-                inputValid.password
+                focusedField === "2FACode",
+                twoFACode
               )}
-              {!isLogin && showPasswordReq && (
-                <div className="mt-2 mb-2">
-                  <div className="progress mb-2" style={{ height: 8 }}>
-                    <div
-                      className={`progress-bar ${passwordStrength(form.password) === 4 ? 'bg-success' : passwordStrength(form.password) >= 2 ? 'bg-warning' : 'bg-danger'}`}
-                      role="progressbar"
-                      style={{ width: `${(passwordStrength(form.password) / 4) * 100}%` }}
-                      aria-valuenow={passwordStrength(form.password)}
-                      aria-valuemax="4"
-                    />
-                  </div>
-                  <ul className="text-start small mb-0">
-                    {passwordRequirements.map(({ req, test }, idx) => (
-                      <li key={idx} style={{ color: test(form.password) ? 'green' : 'red' }}>
-                        {test(form.password) ? <FaCheckCircle className="me-1" /> : <FaTimesCircle className="me-1" />}
-                        {req}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {isLogin && (
-                <div className="mb-3 text-end">
-                  <button
-                    type="button"
-                    className="btn btn-link p-0 text-decoration-none"
-                    onClick={() => { setShowReset('request'); setResetUsername(''); setResetMsg(''); }}
-                    disabled={isLoading || (isLogin && cooldownUntil && cooldownUntil > Date.now())}
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-              )}
-              {error && <div className="mb-3 text-danger fw-bold text-center">{error}</div>}
+              {twoFAError && <div className="mb-3 text-danger fw-bold text-center">{twoFAError}</div>}
               {success && <div className="mb-3 text-success fw-bold text-center">{success}</div>}
-              <div className="d-grid">
+              <div className="d-grid gap-2">
                 <button
                   type="submit"
                   className={`btn px-4 py-2 fs-5 rounded-3 shadow-sm ${successMorph ? 'success-morph d-flex justify-content-center align-items-center' : ''}`}
@@ -602,142 +614,269 @@ const Register = ({ onAuthSuccess }) => {
                     position: 'relative',
                     transition: 'all .32s cubic-bezier(.63,2,.53,1)'
                   }}
-                  disabled={isLoading || successMorph || (isLogin && cooldownUntil && cooldownUntil > Date.now())}
+                  disabled={isLoading || successMorph}
                 >
                   {successMorph
                     ? <FaCheckCircle color="#fff" size={34} />
                     : isLoading
                     ? (<>
                         <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-                        Please wait...
+                        Verifying...
                       </>)
-                    : (isLogin
-                      ? <><FaUnlockAlt className="me-2" />Login</>
-                      : <><FaCheckCircle className="me-2" />Create Account</>
-                    )
+                    : <><FaUnlockAlt className="me-2" />Verify Code</>
                   }
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-link text-primary fw-bold text-decoration-none p-0"
+                  onClick={handleResend2FA}
+                  disabled={isLoading}
+                >
+                  Resend Code
                 </button>
               </div>
             </form>
           ) : (
-            <form onSubmit={showReset === 'request' ? handleForgotPassword : handleResetPassword}>
-              {floatingLabel(
-                "Username",
-                <FaUser />,
-                {
-                  type: "text",
-                  value: resetUsername,
-                  onChange: e => setResetUsername(e.target.value),
-                  autoComplete: "username",
-                  placeholder: "",
-                  disabled: showReset === 'reset' || isLoading,
-                  onFocus: () => setFocusedField("ResetUsername"),
-                  onBlur: () => setFocusedField(null)
-                },
-                focusedField === "ResetUsername",
-                resetUsername
-              )}
-              {showReset === 'reset' && floatingLabel(
-                "New Password",
-                <FaLock />,
-                {
-                  type: showResetPassword ? "text" : "password",
-                  value: resetPassword,
-                  onChange: e => setResetPassword(e.target.value),
-                  autoComplete: "new-password",
-                  placeholder: "",
-                  disabled: isLoading,
-                  onFocus: () => setFocusedField("ResetPassword"),
-                  onBlur: () => setFocusedField(null)
-                },
-                focusedField === "ResetPassword",
-                resetPassword,
-                <button
-                  type="button"
-                  className="btn btn-outline-secondary"
-                  tabIndex={-1}
-                  style={{ fontSize: 18, padding: 2 }}
-                  onClick={() => setShowResetPassword(!showResetPassword)}
-                  aria-label="Toggle password visibility"
-                >
-                  {showResetPassword ? <FaEyeSlash /> : <FaEye />}
-                </button>
-              )}
-              {showReset === 'reset' && (
-                <div className="mt-2">
-                  <div className="progress mb-2" style={{ height: 8 }}>
-                    <div
-                      className={`progress-bar ${passwordStrength(resetPassword) === 4 ? 'bg-success' : passwordStrength(resetPassword) >= 2 ? 'bg-warning' : 'bg-danger'}`}
-                      role="progressbar"
-                      style={{ width: `${(passwordStrength(resetPassword) / 4) * 100}%` }}
-                      aria-valuenow={passwordStrength(resetPassword)}
-                      aria-valuemax="4"
-                    />
-                  </div>
-                  <ul className="text-start small mb-0">
-                    {passwordRequirements.map(({ req, test }, idx) => (
-                      <li key={idx} style={{ color: test(resetPassword) ? 'green' : 'red' }}>
-                        {test(resetPassword) ? <FaCheckCircle className="me-1" /> : <FaTimesCircle className="me-1" />}
-                        {req}
-                      </li>
-                    ))}
-                  </ul>
+            // Existing login/register form content
+            <>
+              {isLogin && cooldownUntil && cooldownUntil > Date.now() && (
+                <div className="mb-3 text-danger fw-bold text-center">
+                  Too many failed attempts. Please wait {cooldownLeft} seconds before trying again.
                 </div>
               )}
-              {resetMsg && <div className={`mb-3 fw-bold text-center ${resetMsg.includes('success') ? 'text-success' : 'text-danger'}`}>{resetMsg}</div>}
-              <div className="d-grid">
-                <button
-                  type="submit"
-                  className="btn px-4 py-2 fs-5 rounded-3 shadow-sm"
-                  style={{
-                    background: 'linear-gradient(90deg, #43e97b, #38f9d7 70%)',
-                    color: '#fff',
-                    border: 'none'
-                  }}
-                  disabled={isLoading}
-                >
-                  {isLoading ? (
-                    <>
-                      <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-                      Processing...
-                    </>
-                  ) : showReset === 'request' ? 'Send Reset Link' : 'Reset Password'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-link mt-2"
-                  disabled={isLoading}
-                  onClick={() => {
-                    setShowReset(false);
-                    clearUserFields();
-                    setResetMsg('');
-                    setIsLogin(true);
-                    setShowToast(false);
-                  }}
-                >
-                  Back to Login
-                </button>
-              </div>
-            </form>
-          )}
-          {!showReset && (
-            <div className="mt-3 text-center">
-              {isLogin ? (
-                <span>
-                  Don't have an account?{' '}
-                  <button className="btn btn-link text-primary fw-bold text-decoration-none p-0" onClick={() => { setIsLogin(false); setError(''); setSuccess(''); }}>
-                    Create Account
-                  </button>
-                </span>
+              {!showReset ? (
+                <form onSubmit={handleSubmit} autoComplete="off">
+                  {floatingLabel(
+                    "Username",
+                    <FaUser />,
+                    {
+                      type: "text",
+                      name: "username",
+                      value: form.username,
+                      onChange: handleChange,
+                      autoComplete: "username",
+                      placeholder: "",
+                      disabled: isLoading || (isLogin && cooldownUntil && cooldownUntil > Date.now()),
+                      onFocus: () => setFocusedField("Username"),
+                      onBlur: () => setFocusedField(null)
+                    },
+                    focusedField === "Username",
+                    form.username,
+                    null,
+                    inputValid.username
+                  )}
+                  {floatingLabel(
+                    "Password",
+                    <FaLock />,
+                    {
+                      type: showPassword ? "text" : "password",
+                      name: "password",
+                      value: form.password,
+                      onChange: handleChange,
+                      autoComplete: isLogin ? "current-password" : "new-password",
+                      placeholder: "",
+                      disabled: isLoading || (isLogin && cooldownUntil && cooldownUntil > Date.now()),
+                      onFocus: () => { setShowPasswordReq(true); setFocusedField("Password"); },
+                      onBlur: () => setFocusedField(null)
+                    },
+                    focusedField === "Password",
+                    form.password,
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary"
+                      tabIndex={-1}
+                      style={{ fontSize: 18, padding: 2 }}
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label="Toggle password visibility"
+                    >
+                      {showPassword ? <FaEyeSlash /> : <FaEye />}
+                    </button>,
+                    inputValid.password
+                  )}
+                  {!isLogin && showPasswordReq && (
+                    <div className="mt-2 mb-2">
+                      <div className="progress mb-2" style={{ height: 8 }}>
+                        <div
+                          className={`progress-bar ${passwordStrength(form.password) === 4 ? 'bg-success' : passwordStrength(form.password) >= 2 ? 'bg-warning' : 'bg-danger'}`}
+                          role="progressbar"
+                          style={{ width: `${(passwordStrength(form.password) / 4) * 100}%` }}
+                          aria-valuenow={passwordStrength(form.password)}
+                          aria-valuemax="4"
+                        />
+                      </div>
+                      <ul className="text-start small mb-0">
+                        {passwordRequirements.map(({ req, test }, idx) => (
+                          <li key={idx} style={{ color: test(form.password) ? 'green' : 'red' }}>
+                            {test(form.password) ? <FaCheckCircle className="me-1" /> : <FaTimesCircle className="me-1" />}
+                            {req}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {isLogin && (
+                    <div className="mb-3 text-end">
+                      <button
+                        type="button"
+                        className="btn btn-link p-0 text-decoration-none"
+                        onClick={() => { setShowReset('request'); setResetUsername(''); setResetMsg(''); }}
+                        disabled={isLoading || (isLogin && cooldownUntil && cooldownUntil > Date.now())}
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                  )}
+                  {error && <div className="mb-3 text-danger fw-bold text-center">{error}</div>}
+                  {success && <div className="mb-3 text-success fw-bold text-center">{success}</div>}
+                  <div className="d-grid">
+                    <button
+                      type="submit"
+                      className={`btn px-4 py-2 fs-5 rounded-3 shadow-sm ${successMorph ? 'success-morph d-flex justify-content-center align-items-center' : ''}`}
+                      style={{
+                        background: successMorph ? undefined : 'linear-gradient(90deg, #6366f1 10%, #43e97b 90%)',
+                        color: '#fff',
+                        border: 'none',
+                        position: 'relative',
+                        transition: 'all .32s cubic-bezier(.63,2,.53,1)'
+                      }}
+                      disabled={isLoading || successMorph || (isLogin && cooldownUntil && cooldownUntil > Date.now())}
+                    >
+                      {successMorph
+                        ? <FaCheckCircle color="#fff" size={34} />
+                        : isLoading
+                        ? (<>
+                            <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            Please wait...
+                          </>)
+                        : (isLogin
+                          ? <><FaUnlockAlt className="me-2" />Login</>
+                          : <><FaCheckCircle className="me-2" />Create Account</>
+                        )
+                      }
+                    </button>
+                  </div>
+                </form>
               ) : (
-                <span>
-                  Already have an account?{' '}
-                  <button className="btn btn-link text-primary fw-bold text-decoration-none p-0" onClick={() => { setIsLogin(true); setError(''); setSuccess(''); }}>
-                    Login
-                  </button>
-                </span>
+                <form onSubmit={showReset === 'request' ? handleForgotPassword : handleResetPassword}>
+                  {floatingLabel(
+                    "Username",
+                    <FaUser />,
+                    {
+                      type: "text",
+                      value: resetUsername,
+                      onChange: e => setResetUsername(e.target.value),
+                      autoComplete: "username",
+                      placeholder: "",
+                      disabled: showReset === 'reset' || isLoading,
+                      onFocus: () => setFocusedField("ResetUsername"),
+                      onBlur: () => setFocusedField(null)
+                    },
+                    focusedField === "ResetUsername",
+                    resetUsername
+                  )}
+                  {showReset === 'reset' && floatingLabel(
+                    "New Password",
+                    <FaLock />,
+                    {
+                      type: showResetPassword ? "text" : "password",
+                      value: resetPassword,
+                      onChange: e => setResetPassword(e.target.value),
+                      autoComplete: "new-password",
+                      placeholder: "",
+                      disabled: isLoading,
+                      onFocus: () => setFocusedField("ResetPassword"),
+                      onBlur: () => setFocusedField(null)
+                    },
+                    focusedField === "ResetPassword",
+                    resetPassword,
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary"
+                      tabIndex={-1}
+                      style={{ fontSize: 18, padding: 2 }}
+                      onClick={() => setShowResetPassword(!showResetPassword)}
+                      aria-label="Toggle password visibility"
+                    >
+                      {showResetPassword ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  )}
+                  {showReset === 'reset' && (
+                    <div className="mt-2">
+                      <div className="progress mb-2" style={{ height: 8 }}>
+                        <div
+                          className={`progress-bar ${passwordStrength(resetPassword) === 4 ? 'bg-success' : passwordStrength(resetPassword) >= 2 ? 'bg-warning' : 'bg-danger'}`}
+                          role="progressbar"
+                          style={{ width: `${(passwordStrength(resetPassword) / 4) * 100}%` }}
+                          aria-valuenow={passwordStrength(resetPassword)}
+                          aria-valuemax="4"
+                        />
+                      </div>
+                      <ul className="text-start small mb-0">
+                        {passwordRequirements.map(({ req, test }, idx) => (
+                          <li key={idx} style={{ color: test(resetPassword) ? 'green' : 'red' }}>
+                            {test(resetPassword) ? <FaCheckCircle className="me-1" /> : <FaTimesCircle className="me-1" />}
+                            {req}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {resetMsg && <div className={`mb-3 fw-bold text-center ${resetMsg.includes('success') ? 'text-success' : 'text-danger'}`}>{resetMsg}</div>}
+                  <div className="d-grid">
+                    <button
+                      type="submit"
+                      className="btn px-4 py-2 fs-5 rounded-3 shadow-sm"
+                      style={{
+                        background: 'linear-gradient(90deg, #43e97b, #38f9d7 70%)',
+                        color: '#fff',
+                        border: 'none'
+                      }}
+                      disabled={isLoading}
+                    >
+                      {isLoading ? (
+                        <>
+                          <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                          Processing...
+                        </>
+                      ) : showReset === 'request' ? 'Send Reset Link' : 'Reset Password'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-link mt-2"
+                      disabled={isLoading}
+                      onClick={() => {
+                        setShowReset(false);
+                        clearUserFields();
+                        setResetMsg('');
+                        setIsLogin(true);
+                        setShowToast(false);
+                      }}
+                    >
+                      Back to Login
+                    </button>
+                  </div>
+                </form>
               )}
-            </div>
+              {!showReset && (
+                <div className="mt-3 text-center">
+                  {isLogin ? (
+                    <span>
+                      Don't have an account?{' '}
+                      <button className="btn btn-link text-primary fw-bold text-decoration-none p-0" onClick={() => { setIsLogin(false); setError(''); setSuccess(''); }}>
+                        Create Account
+                      </button>
+                    </span>
+                  ) : (
+                    <span>
+                      Already have an account?{' '}
+                      <button className="btn btn-link text-primary fw-bold text-decoration-none p-0" onClick={() => { setIsLogin(true); setError(''); setSuccess(''); }}>
+                        Login
+                      </button>
+                    </span>
+                  )}
+                </div>
+              )}
+            </>
           )}
           <div className="mt-4 text-center text-secondary" style={{ fontSize: '0.95rem' }}>
             <span>
